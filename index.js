@@ -1,0 +1,25 @@
+
+const express = require("express");
+
+const application = express();
+const PORT = 3000;
+
+// Lecture des données JSON
+application.use(express.json());
+
+// Route de vérification du serveur
+application.get("/health", (requete, reponse) => {
+    reponse.status(200).json({
+        statut: "OK",
+        message: "Le backend Agenda IA fonctionne correctement.",
+        service: "agenda-ia-backend"
+    });
+});
+
+// Branchement des routes d'authentification
+application.use("/auth", require("./src/routes/auth.routes"));
+
+// Démarrage du serveur
+application.listen(PORT, () => {
+    console.log(`Backend démarré sur http://localhost:${PORT}`);
+});

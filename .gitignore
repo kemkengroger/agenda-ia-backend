@@ -42,3 +42,8 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+# Variables d'environnement et secrets
+.env
+.env.*
+!.env.example

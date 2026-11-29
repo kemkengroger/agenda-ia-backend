@@ -1,0 +1,613 @@
+openapi: 3.0.3
+info:
+  title: Agenda IA - API du palier 1
+  version: 0.1.0
+  description: |
+    Contrat d'API entre l'application mobile et le backend, via l'API Gateway.
+    Périmètre du palier 1 : comptes, connexion, événements, demande en langage naturel et validation d'une proposition.
+
+    Règles communes
+    - Toutes les requêtes passent par la gateway (http://localhost:8080) ; le backend (http://localhost:3000) n'est pas appelé directement par le mobile.
+    - Sauf /auth/register et /auth/login, chaque requête porte l'en-tête Authorization: Bearer <jeton>.
+    - Les dates sont au format ISO 8601 avec fuseau (exemple : 2026-12-03T14:00:00+01:00).
+    - Les noms de champs reprennent ceux du cahier d'analyse (titre, dateDebut, dateFin, lieu, description, recurrence).
+    - Toute erreur renvoie un objet Erreur avec un code stable et un message lisible.
+    - Délai maximal de la gateway pour /ai/requests : au moins 15 secondes (le retour de l'IA vise moins de 5 secondes).
+    - Les routes marquées palier 2 sont déjà décrites pour que le mobile et le backend s'accordent tôt ; elles peuvent être ignorées au début.
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Gateway locale
+tags:
+  - name: Authentification
+  - name: Utilisateur
+  - name: Événements
+  - name: Assistant IA
+security:
+  - bearerAuth: []
+paths:
+  /auth/register:
+    post:
+      tags: [Authentification]
+      summary: Créer un compte (UC01, SN1)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InscriptionRequete'
+      responses:
+        '201':
+          description: Compte créé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Utilisateur'
+        '400':
+          $ref: '#/components/responses/DonneesInvalides'
+        '409':
+          description: E-mail déjà utilisé (code EMAIL_DEJA_UTILISE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /auth/login:
+    post:
+      tags: [Authentification]
+      summary: Se connecter (UC02)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnexionRequete'
+      responses:
+        '200':
+          description: Connexion réussie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnexionReponse'
+        '401':
+          description: Identifiants incorrects (code IDENTIFIANTS_INCORRECTS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '403':
+          description: Compte suspendu (code COMPTE_SUSPENDU)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /auth/logout:
+    post:
+      tags: [Authentification]
+      summary: Se déconnecter (UC03)
+      responses:
+        '204':
+          description: Session fermée, le jeton n'est plus accepté
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+  /me:
+    get:
+      tags: [Utilisateur]
+      summary: Lire son profil et ses préférences
+      responses:
+        '200':
+          description: Profil de l'utilisateur connecté
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Utilisateur'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+  /me/preferences:
+    patch:
+      tags: [Utilisateur]
+      summary: Modifier ses préférences, dont le mode d'ajout (UC09, SN1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Preferences'
+      responses:
+        '200':
+          description: Préférences enregistrées
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preferences'
+        '400':
+          $ref: '#/components/responses/DonneesInvalides'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+  /events:
+    get:
+      tags: [Événements]
+      summary: Lister les événements d'une période (UC07)
+      parameters:
+        - name: du
+          in: query
+          required: false
+          description: Début de la période (inclus)
+          schema:
+            type: string
+            format: date-time
+        - name: au
+          in: query
+          required: false
+          description: Fin de la période (exclue)
+          schema:
+            type: string
+            format: date-time
+        - name: q
+          in: query
+          required: false
+          description: Mot-clé recherché dans le titre, le lieu et la description (palier 3)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Liste triée par date de début
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Evenement'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+    post:
+      tags: [Événements]
+      summary: Créer un événement (UC08, SN1)
+      parameters:
+        - $ref: '#/components/parameters/ConfirmerConflit'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvenementSaisie'
+      responses:
+        '201':
+          description: Événement créé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evenement'
+        '400':
+          $ref: '#/components/responses/DonneesInvalides'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '409':
+          $ref: '#/components/responses/ConflitHoraires'
+  /events/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EvenementId'
+    get:
+      tags: [Événements]
+      summary: Lire un événement
+      responses:
+        '200':
+          description: Événement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evenement'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+    put:
+      tags: [Événements]
+      summary: Modifier un événement (UC08, SN2)
+      parameters:
+        - $ref: '#/components/parameters/ConfirmerConflit'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvenementSaisie'
+      responses:
+        '200':
+          description: Événement modifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evenement'
+        '400':
+          $ref: '#/components/responses/DonneesInvalides'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '409':
+          $ref: '#/components/responses/ConflitHoraires'
+    delete:
+      tags: [Événements]
+      summary: Supprimer un événement (UC08, SN3) ; la confirmation se fait dans l'application
+      responses:
+        '204':
+          description: Événement supprimé
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+  /ai/requests:
+    post:
+      tags: [Assistant IA]
+      summary: Envoyer une demande en langage naturel (UC04)
+      description: |
+        Le backend envoie le texte et les événements de la période concernée au moteur d'IA, puis renvoie des propositions.
+        - Mode aperçu : aucune modification de l'agenda, toutes les propositions ont le statut en_attente.
+        - Mode automatique : un ajout sans conflit est appliqué tout de suite (statut appliquee).
+          Les modifications, les suppressions et les ajouts en conflit restent en_attente.
+        - Si la demande est ambiguë, la réponse a le statut precision_requise et une question.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DemandeIARequete'
+      responses:
+        '200':
+          description: Demande interprétée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemandeIAReponse'
+        '400':
+          $ref: '#/components/responses/DonneesInvalides'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '429':
+          description: Plafond de demandes ou de coût atteint (code PLAFOND_ATTEINT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+        '503':
+          description: Moteur d'IA indisponible (code IA_INDISPONIBLE) ; proposer de réessayer ou de créer à la main
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+  /ai/proposals/{id}/validate:
+    post:
+      tags: [Assistant IA]
+      summary: Valider une proposition, avec corrections éventuelles (UC05)
+      parameters:
+        - $ref: '#/components/parameters/PropositionId'
+        - $ref: '#/components/parameters/ConfirmerConflit'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                corrections:
+                  $ref: '#/components/schemas/EvenementSaisie'
+      responses:
+        '200':
+          description: Proposition appliquée à l'agenda
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PropositionAppliquee'
+        '400':
+          $ref: '#/components/responses/DonneesInvalides'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '409':
+          $ref: '#/components/responses/ConflitHoraires'
+  /ai/proposals/{id}/cancel:
+    post:
+      tags: [Assistant IA]
+      summary: Annuler une proposition ; l'agenda reste inchangé (UC05)
+      parameters:
+        - $ref: '#/components/parameters/PropositionId'
+      responses:
+        '200':
+          description: Proposition annulée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposition'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    EvenementId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    PropositionId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    ConfirmerConflit:
+      name: confirmerConflit
+      in: query
+      required: false
+      description: Palier 2. Mettre true pour enregistrer malgré un conflit d'horaires déjà signalé par une réponse 409.
+      schema:
+        type: boolean
+        default: false
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Palier 2. Identifiant unique généré par le mobile ; rejouer la même requête ne crée pas de doublon (synchronisation hors ligne).
+      schema:
+        type: string
+  responses:
+    NonAuthentifie:
+      description: Jeton absent, expiré ou révoqué (code NON_AUTHENTIFIE)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+    DonneesInvalides:
+      description: Champs manquants ou incohérents, par exemple une fin avant le début (code DONNEES_INVALIDES)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+    Introuvable:
+      description: Ressource inexistante ou appartenant à un autre utilisateur (code INTROUVABLE)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+    ConflitHoraires:
+      description: Palier 2. Conflit d'horaires (code CONFLIT_HORAIRES) ; renvoyer la requête avec confirmerConflit=true pour maintenir
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErreurConflit'
+  schemas:
+    Erreur:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: DONNEES_INVALIDES
+        message:
+          type: string
+          example: La date de fin doit être après la date de début.
+        details:
+          type: array
+          description: Un élément par champ en erreur
+          items:
+            type: object
+            properties:
+              champ:
+                type: string
+              message:
+                type: string
+    ErreurConflit:
+      allOf:
+        - $ref: '#/components/schemas/Erreur'
+        - type: object
+          properties:
+            conflits:
+              type: array
+              items:
+                $ref: '#/components/schemas/Evenement'
+    InscriptionRequete:
+      type: object
+      required: [nom, email, motDePasse, consentementIA]
+      properties:
+        nom:
+          type: string
+          example: Awa Diallo
+        email:
+          type: string
+          format: email
+          example: awa@exemple.fr
+        motDePasse:
+          type: string
+          format: password
+          minLength: 8
+        consentementIA:
+          type: boolean
+          description: Doit être true (acceptation du traitement par un moteur d'IA externe)
+    ConnexionRequete:
+      type: object
+      required: [email, motDePasse]
+      properties:
+        email:
+          type: string
+          format: email
+        motDePasse:
+          type: string
+          format: password
+    ConnexionReponse:
+      type: object
+      required: [jetonAcces, expireDans, utilisateur]
+      properties:
+        jetonAcces:
+          type: string
+        expireDans:
+          type: integer
+          description: Durée de validité en secondes
+          example: 3600
+        utilisateur:
+          $ref: '#/components/schemas/Utilisateur'
+    Utilisateur:
+      type: object
+      required: [id, nom, email, statut]
+      properties:
+        id:
+          type: integer
+          format: int64
+        nom:
+          type: string
+        email:
+          type: string
+          format: email
+        statut:
+          type: string
+          enum: [actif, suspendu]
+        preferences:
+          $ref: '#/components/schemas/Preferences'
+    Preferences:
+      type: object
+      properties:
+        modeValidation:
+          type: string
+          enum: [apercu, automatique]
+          default: apercu
+        langue:
+          type: string
+          example: fr
+        fuseauHoraire:
+          type: string
+          example: Africa/Douala
+        notificationsActives:
+          type: boolean
+        delaiRappelMinutes:
+          type: integer
+          example: 15
+    EvenementSaisie:
+      type: object
+      required: [titre, dateDebut, dateFin]
+      properties:
+        titre:
+          type: string
+          example: Réunion avec Awa
+        dateDebut:
+          type: string
+          format: date-time
+          example: 2026-12-03T15:30:00+01:00
+        dateFin:
+          type: string
+          format: date-time
+          example: 2026-12-03T16:30:00+01:00
+        lieu:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        recurrence:
+          type: string
+          nullable: true
+          description: Règle de répétition, par exemple FREQ=WEEKLY;UNTIL=20270131
+    Evenement:
+      allOf:
+        - type: object
+          required: [id]
+          properties:
+            id:
+              type: integer
+              format: int64
+        - $ref: '#/components/schemas/EvenementSaisie'
+    DemandeIARequete:
+      type: object
+      required: [texte, typeSaisie, fuseauHoraire]
+      properties:
+        texte:
+          type: string
+          example: Réunion avec Awa jeudi à 14 h pendant une heure
+        typeSaisie:
+          type: string
+          enum: [texte, voix]
+        fuseauHoraire:
+          type: string
+          description: Sert à interpréter « jeudi », « demain », etc.
+          example: Africa/Douala
+        dateReference:
+          type: string
+          format: date-time
+          description: Date et heure de la demande côté mobile (par défaut, l'heure du serveur)
+    DemandeIAReponse:
+      type: object
+      required: [demandeId, statut]
+      properties:
+        demandeId:
+          type: integer
+          format: int64
+        statut:
+          type: string
+          enum: [traite, precision_requise]
+        question:
+          type: string
+          nullable: true
+          description: Question à poser à l'utilisateur quand statut vaut precision_requise
+          example: À quelle heure ?
+        propositions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Proposition'
+    Proposition:
+      type: object
+      required: [id, action, statut]
+      properties:
+        id:
+          type: integer
+          format: int64
+        action:
+          type: string
+          enum: [ajout, modification, suppression]
+        statut:
+          type: string
+          enum: [en_attente, appliquee, validee, annulee]
+        evenement:
+          $ref: '#/components/schemas/EvenementSaisie'
+        evenementCibleId:
+          type: integer
+          format: int64
+          nullable: true
+          description: Événement visé par une modification ou une suppression
+        conflits:
+          type: array
+          description: Palier 2. Événements en conflit repérés par la vérification interne ou par le moteur d'IA
+          items:
+            $ref: '#/components/schemas/Evenement'
+        alternatives:
+          type: array
+          description: Palier 3. Créneaux libres proposés par le moteur d'IA
+          items:
+            type: object
+            properties:
+              dateDebut:
+                type: string
+                format: date-time
+              dateFin:
+                type: string
+                format: date-time
+        messageIA:
+          type: string
+          nullable: true
+          description: Phrase du moteur d'IA à afficher, par exemple pour expliquer un conflit
+    PropositionAppliquee:
+      type: object
+      required: [proposition]
+      properties:
+        proposition:
+          $ref: '#/components/schemas/Proposition'
+        evenement:
+          $ref: '#/components/schemas/Evenement'

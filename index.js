@@ -30,3 +30,6 @@ application.use("/events", require("./src/routes/event.routes"));
 application.listen(PORT, () => {
     console.log(`Backend démarré sur http://localhost:${PORT}`);
 });
+
+// Branchement des routes de l'assistant IA
+application.use('/ai', require('./src/routes/ai.routes'));

@@ -1,4 +1,4 @@
-
+﻿
 const express = require("express");
 const pool = require("../config/database");
 const verifierAuthentification = require("../middlewares/auth.middleware");
@@ -412,3 +412,4 @@ routeur.delete("/:id", verifierAuthentification, async (requete, reponse) => {
 
 
 module.exports = routeur;
+

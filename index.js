@@ -26,10 +26,10 @@ application.use("/me", require("./src/routes/user.routes"));
 // Branchement des routes des evenements
 application.use("/events", require("./src/routes/event.routes"));
 
+// Branchement des routes de l'assistant IA
+application.use('/ai', require('./src/routes/ai.routes'));
+
 // Démarrage du serveur
 application.listen(PORT, () => {
     console.log(`Backend démarré sur http://localhost:${PORT}`);
 });
-
-// Branchement des routes de l'assistant IA
-application.use('/ai', require('./src/routes/ai.routes'));

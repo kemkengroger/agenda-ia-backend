@@ -2,6 +2,7 @@
 const pool = require("../config/database");
 const verifierAuthentification = require("../middlewares/auth.middleware");
 const { analyserDemandeIA } = require("../services/ai.service");
+const { rechercherConflits } = require("../services/event.service");
 
 const routeur = express.Router();
 
@@ -109,7 +110,8 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
         }
 
         const [utilisateurs] = await pool.execute(
-            "SELECT consentement_ia FROM utilisateurs WHERE id = ?",
+            `SELECT consentement_ia, mode_validation
+             FROM utilisateurs WHERE id = ?`,
             [requete.utilisateur.id]
         );
 
@@ -197,16 +199,55 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
                     }
                 }
 
+                let conflits = [];
+                if ((p.action === "ajout" || p.action === "modification") && evenement) {
+                    conflits = await rechercherConflits(pool, {
+                        utilisateurId: requete.utilisateur.id,
+                        debutUTC: convertirDateUTC(evenement.dateDebut),
+                        finUTC: convertirDateUTC(evenement.dateFin),
+                        evenementId: p.action === "modification" ? cibleId : null,
+                        connexion
+                    });
+                }
+
+                const modeAutomatique = utilisateurs[0].mode_validation === "automatique";
+                let statut = "en_attente";
+                let evenementApplique = null;
+
+                if (p.action === "ajout" && modeAutomatique && conflits.length === 0) {
+                    const [creation] = await connexion.execute(
+                        `INSERT INTO evenements
+                         (utilisateur_id, titre, date_debut, date_fin, lieu, description, recurrence)
+                         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            requete.utilisateur.id,
+                            evenement.titre.trim(),
+                            convertirDateUTC(evenement.dateDebut),
+                            convertirDateUTC(evenement.dateFin),
+                            evenement.lieu ?? null,
+                            evenement.description ?? null,
+                            evenement.recurrence ?? null
+                        ]
+                    );
+                    const [resultat] = await connexion.execute(
+                        "SELECT * FROM evenements WHERE id = ? AND utilisateur_id = ?",
+                        [creation.insertId, requete.utilisateur.id]
+                    );
+                    evenementApplique = formaterEvenement(resultat[0]);
+                    statut = "appliquee";
+                }
+
                 const [creation] = await connexion.execute(
                     `INSERT INTO propositions
                      (demande_id, action, statut,
                       evenement_titre, evenement_date_debut, evenement_date_fin,
                       evenement_lieu, evenement_description, evenement_recurrence,
                       evenement_cible_id, message_ia, conflits, alternatives)
-                     VALUES (?, ?, 'en_attente', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
                         demandeId,
                         p.action,
+                        statut,
                         evenement?.titre?.trim() || null,
                         evenement ? convertirDateUTC(evenement.dateDebut) : null,
                         evenement ? convertirDateUTC(evenement.dateFin) : null,
@@ -223,11 +264,11 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
                 propositionsRetour.push({
                     id: creation.insertId,
                     action: p.action,
-                    statut: "en_attente",
-                    evenement,
+                    statut,
+                    evenement: evenementApplique || evenement,
                     evenementCibleId: cibleId,
                     messageIA: p.messageIA || null,
-                    conflits: p.conflits || [],
+                    conflits: [...conflits, ...(p.conflits || [])],
                     alternatives: p.alternatives || []
                 });
             }
@@ -346,6 +387,22 @@ routeur.post("/proposals/:id/validate", verifierAuthentification, async (requete
 
             const debutUTC = convertirDateUTC(donnees.dateDebut);
             const finUTC = convertirDateUTC(donnees.dateFin);
+            const conflits = await rechercherConflits(pool, {
+                utilisateurId: requete.utilisateur.id,
+                debutUTC,
+                finUTC,
+                evenementId: p.action === "modification" ? p.evenement_cible_id : null,
+                connexion
+            });
+
+            if (conflits.length && requete.query.confirmerConflit !== "true") {
+                await connexion.rollback();
+                return reponse.status(409).json({
+                    code: "CONFLIT_HORAIRES",
+                    message: "Cette proposition chevauche un ou plusieurs événements existants.",
+                    conflits
+                });
+            }
 
             if (p.action === "ajout") {
                 const [creation] = await connexion.execute(

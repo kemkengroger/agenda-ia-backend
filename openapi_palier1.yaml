@@ -90,6 +90,24 @@ paths:
           description: Session fermée, le jeton n'est plus accepté
         '401':
           $ref: '#/components/responses/NonAuthentifie'
+  /auth/password-reset/request:
+    post:
+      tags: [Authentification]
+      summary: Demander la réinitialisation du mot de passe (UC01, SN2)
+      security: []
+      responses:
+        '200':
+          description: Demande neutre traitée
+  /auth/password-reset/confirm:
+    post:
+      tags: [Authentification]
+      summary: Confirmer la réinitialisation du mot de passe (UC01, SN2)
+      security: []
+      responses:
+        '200':
+          description: Mot de passe modifié
+        '400':
+          $ref: '#/components/responses/DonneesInvalides'
   /me:
     get:
       tags: [Utilisateur]

@@ -2,6 +2,7 @@
 const express = require("express");
 const pool = require("../config/database");
 const verifierAuthentification = require("../middlewares/auth.middleware");
+const { rechercherConflits } = require("../services/event.service");
 
 const routeur = express.Router();
 
@@ -58,11 +59,49 @@ routeur.post("/", verifierAuthentification, async (requete, reponse) => {
         const debutUTC = debut.toISOString().slice(0, 19).replace("T", " ");
         const finUTC = fin.toISOString().slice(0, 19).replace("T", " ");
 
+        const idempotencyKey = requete.headers["idempotency-key"];
+
+        if (idempotencyKey) {
+            const [existants] = await pool.execute(
+                `SELECT id, titre, date_debut, date_fin, lieu, description, recurrence
+                 FROM evenements
+                 WHERE utilisateur_id = ? AND idempotency_key = ?`,
+                [requete.utilisateur.id, idempotencyKey]
+            );
+
+            if (existants.length) {
+                const evenement = existants[0];
+                return reponse.status(200).json({
+                    id: evenement.id,
+                    titre: evenement.titre,
+                    dateDebut: new Date(evenement.date_debut + "Z").toISOString(),
+                    dateFin: new Date(evenement.date_fin + "Z").toISOString(),
+                    lieu: evenement.lieu,
+                    description: evenement.description,
+                    recurrence: evenement.recurrence
+                });
+            }
+        }
+
+        const conflits = await rechercherConflits(pool, {
+            utilisateurId: requete.utilisateur.id,
+            debutUTC,
+            finUTC
+        });
+
+        if (conflits.length && requete.query.confirmerConflit !== "true") {
+            return reponse.status(409).json({
+                code: "CONFLIT_HORAIRES",
+                message: "Cet événement chevauche un ou plusieurs événements existants.",
+                conflits
+            });
+        }
+
         // Enregistrement de l'evenement dans MySQL
         const [resultat] = await pool.execute(
             `INSERT INTO evenements
-                (utilisateur_id, titre, date_debut, date_fin, lieu, description, recurrence)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                (utilisateur_id, titre, date_debut, date_fin, lieu, description, recurrence, idempotency_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 requete.utilisateur.id,
                 titre.trim(),
@@ -70,7 +109,8 @@ routeur.post("/", verifierAuthentification, async (requete, reponse) => {
                 finUTC,
                 lieu ?? null,
                 description ?? null,
-                recurrence ?? null
+                recurrence ?? null,
+                idempotencyKey || null
             ]
         );
 
@@ -110,7 +150,7 @@ routeur.post("/", verifierAuthentification, async (requete, reponse) => {
 routeur.get("/", verifierAuthentification, async (requete, reponse) => {
     try {
         // Recuperation des parametres de filtrage
-        const { du, au } = requete.query;
+        const { du, au, q } = requete.query;
 
         // Verification des dates fournies
         const dateDu = du ? new Date(du) : null;
@@ -157,6 +197,12 @@ routeur.get("/", verifierAuthentification, async (requete, reponse) => {
             parametres.push(
                 dateAu.toISOString().slice(0, 19).replace("T", " ")
             );
+        }
+
+        if (q && typeof q === "string" && q.trim()) {
+            sql += " AND (titre LIKE ? OR lieu LIKE ? OR description LIKE ?)";
+            const terme = `%${q.trim()}%`;
+            parametres.push(terme, terme, terme);
         }
 
         sql += " ORDER BY date_debut ASC";
@@ -314,6 +360,21 @@ routeur.put("/:id", verifierAuthentification, async (requete, reponse) => {
         // Conversion des dates en UTC
         const debutUTC = debut.toISOString().slice(0, 19).replace("T", " ");
         const finUTC = fin.toISOString().slice(0, 19).replace("T", " ");
+
+        const conflits = await rechercherConflits(pool, {
+            utilisateurId: requete.utilisateur.id,
+            debutUTC,
+            finUTC,
+            evenementId: id
+        });
+
+        if (conflits.length && requete.query.confirmerConflit !== "true") {
+            return reponse.status(409).json({
+                code: "CONFLIT_HORAIRES",
+                message: "Cet événement chevauche un ou plusieurs événements existants.",
+                conflits
+            });
+        }
 
         // Mise a jour de l'evenement dans MySQL
         await pool.execute(

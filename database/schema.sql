@@ -1,18 +1,18 @@
 -- Agenda IA — Schéma MySQL (palier 1)
--- Cible : MySQL 8.0.16+ (CHECK supportés)
+-- Cible : MySQL 8.0.16+ ou MariaDB 10.2.1+ (CHECK supportés)
 -- Convention : les DATETIME sont stockés en UTC ; le backend fait la
 -- conversion vers le fuseau de l'utilisateur (contrat ISO 8601 avec offset).
 
 CREATE DATABASE IF NOT EXISTS agenda_ia
   CHARACTER SET utf8mb4
-  COLLATE utf8mb4_0900_ai_ci;
+  COLLATE utf8mb4_unicode_ci;
 
 USE agenda_ia;
 
 -- ---------------------------------------------------------------------------
 -- Utilisateurs  (contract: Utilisateur + Preferences, 1:1)
 -- ---------------------------------------------------------------------------
-CREATE TABLE utilisateurs (
+CREATE TABLE IF NOT EXISTS utilisateurs (
   id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   nom                    VARCHAR(120)    NOT NULL,
   email                  VARCHAR(255)    NOT NULL,
@@ -40,7 +40,7 @@ CREATE TABLE utilisateurs (
 -- On stocke le jti du JWT ; le backend rejette tout jeton dont la session
 -- est révoquée ou expirée.
 -- ---------------------------------------------------------------------------
-CREATE TABLE sessions (
+CREATE TABLE IF NOT EXISTS sessions (
   id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   utilisateur_id BIGINT UNSIGNED NOT NULL,
   jti            CHAR(36)        NOT NULL,               -- UUID du jeton
@@ -58,7 +58,7 @@ CREATE TABLE sessions (
 -- ---------------------------------------------------------------------------
 -- Demandes de réinitialisation du mot de passe
 -- ---------------------------------------------------------------------------
-CREATE TABLE demandes_reinitialisation (
+CREATE TABLE IF NOT EXISTS demandes_reinitialisation (
   id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   utilisateur_id BIGINT UNSIGNED NOT NULL,
   token_hash     CHAR(64)        NOT NULL,
@@ -76,7 +76,7 @@ CREATE TABLE demandes_reinitialisation (
 -- ---------------------------------------------------------------------------
 -- Événements  (contract: Evenement / EvenementSaisie)
 -- ---------------------------------------------------------------------------
-CREATE TABLE evenements (
+CREATE TABLE IF NOT EXISTS evenements (
   id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   utilisateur_id   BIGINT UNSIGNED NOT NULL,
   titre            VARCHAR(255)    NOT NULL,
@@ -104,7 +104,7 @@ CREATE TABLE evenements (
 -- ---------------------------------------------------------------------------
 -- Demandes IA  (contract: DemandeIARequete -> DemandeIAReponse)
 -- ---------------------------------------------------------------------------
-CREATE TABLE demandes_ia (
+CREATE TABLE IF NOT EXISTS demandes_ia (
   id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   utilisateur_id   BIGINT UNSIGNED NOT NULL,
   texte            TEXT            NOT NULL,
@@ -128,7 +128,7 @@ CREATE TABLE demandes_ia (
 -- plus lisible en SQL qu'une colonne JSON pour un palier 1.
 -- conflits / alternatives sont laissés en JSON nullable pour le palier 2/3.
 -- ---------------------------------------------------------------------------
-CREATE TABLE propositions (
+CREATE TABLE IF NOT EXISTS propositions (
   id                       BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   demande_id               BIGINT UNSIGNED NOT NULL,
   action                   ENUM('ajout','modification','suppression') NOT NULL,

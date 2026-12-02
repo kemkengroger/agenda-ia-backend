@@ -56,6 +56,24 @@ CREATE TABLE sessions (
 ) ENGINE=InnoDB;
 
 -- ---------------------------------------------------------------------------
+-- Demandes de réinitialisation du mot de passe
+-- ---------------------------------------------------------------------------
+CREATE TABLE demandes_reinitialisation (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  utilisateur_id BIGINT UNSIGNED NOT NULL,
+  token_hash     CHAR(64)        NOT NULL,
+  expire_le      DATETIME        NOT NULL,
+  utilise_le     DATETIME        NULL,
+  cree_le        DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_reinitialisation_token (token_hash),
+  KEY idx_reinitialisation_utilisateur (utilisateur_id),
+  CONSTRAINT fk_reinitialisation_utilisateur
+    FOREIGN KEY (utilisateur_id) REFERENCES utilisateurs (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------------------------
 -- Événements  (contract: Evenement / EvenementSaisie)
 -- ---------------------------------------------------------------------------
 CREATE TABLE evenements (

@@ -5,7 +5,7 @@ const dotenv = require("dotenv");
 // Chargement des variables du fichier .env
 dotenv.config();
 
-// Création du pool de connexions MySQL
+// Toutes les dates DATETIME de la base sont interprétées en UTC.
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT),
@@ -13,10 +13,11 @@ const pool = mysql.createPool({
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
 
+    timezone: "Z",
+
     waitForConnections: true,
     connectionLimit: 10,
     queueLimit: 0
 });
 
-// Exportation du pool pour les autres fichiers
 module.exports = pool;

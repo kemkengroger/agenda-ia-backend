@@ -146,3 +146,14 @@ agenda-ia-backend/
 - Ne pas partager les clés API ou les secrets JWT.
 - Ne pas publier les mots de passe de la base de données.
 - Utiliser un compte de test pour les essais.
+
+## Documentation technique
+
+Les documents complémentaires sont disponibles dans le dossier `../agenda-ia-docs/` :
+
+- `architecture-technique.md` : architecture et organisation du backend.
+- `api-documentation.md` : description des endpoints REST.
+- `securite.md` : authentification et protection des clés API.
+- `tests.md` : synthèse des vérifications techniques réalisées.
+
+Le contrat OpenAPI est disponible dans `openapi_palier1.yaml`.

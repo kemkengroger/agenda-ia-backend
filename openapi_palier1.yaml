@@ -256,6 +256,50 @@ paths:
           $ref: '#/components/responses/NonAuthentifie'
         '404':
           $ref: '#/components/responses/Introuvable'
+
+  /ai/proposals:
+    get:
+      tags: [Assistant IA]
+      summary: Consulter les propositions de l'assistant IA (US13)
+      description: Récupérer toutes les propositions de l'utilisateur connecté, de la plus récente à la plus ancienne.
+      responses:
+        '200':
+          description: Liste des propositions de l'utilisateur
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - propositions
+                properties:
+                  propositions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Proposition'
+              example:
+                propositions:
+                  - id: 1
+                    action: ajout
+                    statut: en_attente
+                    evenement:
+                      titre: Réunion avec Awa
+                      dateDebut: "2026-12-02T10:00:00+01:00"
+                      dateFin: "2026-12-02T11:00:00+01:00"
+                      lieu: null
+                      description: null
+                      recurrence: null
+                    evenementCibleId: null
+                    conflits: []
+                    alternatives: []
+                    messageIA: null
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '500':
+          description: Erreur interne lors de la récupération des propositions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
   /ai/requests:
     post:
       tags: [Assistant IA]
@@ -279,6 +323,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DemandeIAReponse'
+              example:
+                demandeId: 1
+                statut: traite
+                question: null
+                propositions:
+                  - id: 1
+                    action: ajout
+                    statut: en_attente
+                    evenement:
+                      titre: Réunion avec Awa
+                      dateDebut: "2026-12-02T10:00:00+01:00"
+                      dateFin: "2026-12-02T11:00:00+01:00"
+                      lieu: null
+                      description: null
+                      recurrence: null
         '400':
           $ref: '#/components/responses/DonneesInvalides'
         '401':
@@ -379,6 +438,7 @@ components:
       description: Palier 2. Identifiant unique généré par le mobile ; rejouer la même requête ne crée pas de doublon (synchronisation hors ligne).
       schema:
         type: string
+
   responses:
     NonAuthentifie:
       description: Jeton absent, expiré ou révoqué (code NON_AUTHENTIFIE)
@@ -386,24 +446,41 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Erreur'
+          example:
+            code: NON_AUTHENTIFIE
+            message: Authentification requise. Veuillez fournir un jeton JWT valide.
+
     DonneesInvalides:
-      description: Champs manquants ou incohérents, par exemple une fin avant le début (code DONNEES_INVALIDES)
+      description: Champs manquants ou incohérents (code DONNEES_INVALIDES)
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Erreur'
+          example:
+            code: DONNEES_INVALIDES
+            message: Les données fournies sont invalides.
+
     Introuvable:
       description: Ressource inexistante ou appartenant à un autre utilisateur (code INTROUVABLE)
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Erreur'
+          example:
+            code: INTROUVABLE
+            message: La ressource demandée est introuvable.
+
     ConflitHoraires:
       description: Palier 2. Conflit d'horaires (code CONFLIT_HORAIRES) ; renvoyer la requête avec confirmerConflit=true pour maintenir
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErreurConflit'
+          example:
+            code: CONFLIT_HORAIRES
+            message: Un autre événement occupe déjà ce créneau.
+            conflits: []
+
   schemas:
     Erreur:
       type: object

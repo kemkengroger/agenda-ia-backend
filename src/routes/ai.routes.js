@@ -17,13 +17,15 @@ function convertirDateUTC(date) {
 }
 
 function formaterEvenement(evenement) {
-    if (!evenement) return null;
-
     return {
         id: evenement.id,
         titre: evenement.titre,
-        dateDebut: new Date(evenement.date_debut + "Z").toISOString(),
-        dateFin: new Date(evenement.date_fin + "Z").toISOString(),
+        dateDebut: evenement.date_debut
+            ? new Date(evenement.date_debut).toISOString()
+            : null,
+        dateFin: evenement.date_fin
+            ? new Date(evenement.date_fin).toISOString()
+            : null,
         lieu: evenement.lieu,
         description: evenement.description,
         recurrence: evenement.recurrence
@@ -38,10 +40,10 @@ function formaterProposition(p) {
         evenement: p.evenement_titre ? {
             titre: p.evenement_titre,
             dateDebut: p.evenement_date_debut
-                ? new Date(p.evenement_date_debut + "Z").toISOString()
+                ? new Date(p.evenement_date_debut).toISOString()
                 : null,
             dateFin: p.evenement_date_fin
-                ? new Date(p.evenement_date_fin + "Z").toISOString()
+                ? new Date(p.evenement_date_fin).toISOString()
                 : null,
             lieu: p.evenement_lieu,
             description: p.evenement_description,
@@ -65,6 +67,17 @@ function validerEvenement(e) {
         return false;
     }
 
+    // Les dates doivent être au format ISO 8601 UTC
+    const formatUTC =
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+    if (
+        !formatUTC.test(e.dateDebut) ||
+        !formatUTC.test(e.dateFin)
+    ) {
+        return false;
+    }
+
     const debut = new Date(e.dateDebut);
     const fin = new Date(e.dateFin);
 
@@ -75,7 +88,6 @@ function validerEvenement(e) {
     );
 }
 
-
 // US12 : ENVOYER UNE DEMANDE A L'ASSISTANT IA
 
 routeur.post("/requests", verifierAuthentification, async (requete, reponse) => {
@@ -85,13 +97,30 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
         if (
             typeof texte !== "string" ||
             !texte.trim() ||
-            !["texte", "voix"].includes(typeSaisie) ||
             typeof fuseauHoraire !== "string" ||
             !fuseauHoraire.trim()
         ) {
             return reponse.status(400).json({
                 code: "DONNEES_INVALIDES",
-                message: "Le texte, le type de saisie et le fuseau horaire sont obligatoires."
+                message: "Le texte et le fuseau horaire sont obligatoires."
+            });
+        }
+        // Vérifier que le fuseau horaire est reconnu par le système
+        try {
+            new Intl.DateTimeFormat("fr-FR", {
+                timeZone: fuseauHoraire
+            });
+        } catch {
+            return reponse.status(400).json({
+                code: "FUSEAU_HORAIRE_INVALIDE",
+                message: "Le fuseau horaire fourni n'est pas reconnu."
+            });
+        }
+
+        if (!["texte", "voix"].includes(typeSaisie)) {
+            return reponse.status(400).json({
+                code: "TYPE_SAISIE_INVALIDE",
+                message: "Le type de saisie doit être texte ou voix."
             });
         }
 
@@ -353,6 +382,15 @@ routeur.post("/proposals/:id/validate", verifierAuthentification, async (requete
 
         const p = propositions[0];
 
+        if (!["ajout", "modification", "suppression"].includes(p.action)) {
+            await connexion.rollback();
+
+            return reponse.status(400).json({
+                code: "ACTION_INVALIDE",
+                message: "L'action de cette proposition est invalide."
+            });
+        }
+
         if (p.statut !== "en_attente") {
             await connexion.rollback();
             return reponse.status(409).json({
@@ -367,10 +405,10 @@ routeur.post("/proposals/:id/validate", verifierAuthentification, async (requete
             const donnees = corrections || {
                 titre: p.evenement_titre,
                 dateDebut: p.evenement_date_debut
-                    ? new Date(p.evenement_date_debut + "Z").toISOString()
+                    ? new Date(p.evenement_date_debut).toISOString()
                     : null,
                 dateFin: p.evenement_date_fin
-                    ? new Date(p.evenement_date_fin + "Z").toISOString()
+                    ? new Date(p.evenement_date_fin).toISOString()
                     : null,
                 lieu: p.evenement_lieu,
                 description: p.evenement_description,
@@ -514,6 +552,33 @@ routeur.post("/proposals/:id/validate", verifierAuthentification, async (requete
     }
 });
 
+
+// US13 : CONSULTER LES PROPOSITIONS DE L'ASSISTANT IA
+
+routeur.get("/proposals", verifierAuthentification, async (requete, reponse) => {
+    try {
+        const [propositions] = await pool.execute(
+            `SELECT p.*
+             FROM propositions p
+             INNER JOIN demandes_ia d ON d.id = p.demande_id
+             WHERE d.utilisateur_id = ?
+             ORDER BY p.cree_le DESC`,
+            [requete.utilisateur.id]
+        );
+
+        return reponse.status(200).json({
+            propositions: propositions.map(formaterProposition)
+        });
+
+    } catch (erreur) {
+        console.error("Erreur consultation propositions :", erreur);
+
+        return reponse.status(500).json({
+            code: "ERREUR_SERVEUR",
+            message: "Impossible de récupérer les propositions."
+        });
+    }
+});
 
 // US14 : ANNULER UNE PROPOSITION SANS MODIFIER L'AGENDA
 

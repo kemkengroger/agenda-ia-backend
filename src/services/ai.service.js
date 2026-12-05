@@ -132,7 +132,7 @@ Règles :
 - conflits et alternatives doivent être des tableaux.
 `;
 
-    
+
 const instantReference = dateReference
     ? new Date(dateReference)
     : new Date();

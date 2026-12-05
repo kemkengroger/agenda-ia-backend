@@ -256,7 +256,7 @@ paths:
           $ref: '#/components/responses/NonAuthentifie'
         '404':
           $ref: '#/components/responses/Introuvable'
-  
+
   /ai/proposals:
     get:
       tags: [Assistant IA]
@@ -438,7 +438,7 @@ components:
       description: Palier 2. Identifiant unique généré par le mobile ; rejouer la même requête ne crée pas de doublon (synchronisation hors ligne).
       schema:
         type: string
-  
+
   responses:
     NonAuthentifie:
       description: Jeton absent, expiré ou révoqué (code NON_AUTHENTIFIE)

@@ -95,6 +95,8 @@ Cette route permet de vérifier que le backend fonctionne.
 | `/me` | Profil et préférences utilisateur |
 | `/events` | Gestion des événements |
 | `/ai` | Demandes et propositions IA |
+| `/invitations` | Création authentifiée et lecture/réponse par jeton |
+| `/admin` | Changement interne du statut d’un compte (clé de service) |
 
 Pour les routes protégées, transmettre le jeton JWT dans l'en-tête HTTP :
 
@@ -105,6 +107,23 @@ Authorization: Bearer <jeton>
 ## 9. Documentation de l'API
 
 Le fichier `openapi_palier1.yaml` contient la documentation OpenAPI du premier palier.
+
+## 9.1 Migration Sprint 2
+
+Après l’import initial de `database/schema.sql`, appliquer `database/migrations/20261211_admin_invitations.sql`. Elle ajoute les invitations à jeton haché avec expiration, le journal des actions de suspension/réactivation et la vue en lecture seule `vue_admin_comptes`.
+
+Routes Sprint 2 :
+
+| Méthode | Route | Accès |
+|---|---|---|
+| `POST` | `/invitations` | JWT utilisateur, crée un jeton partageable pour un événement appartenant à l’utilisateur |
+| `GET` | `/invitations/:jeton` | Public, affiche l’invitation si le jeton existe et n’a pas expiré |
+| `POST` | `/invitations/:jeton/repondre` | Public, corps `{ "reponse": "acceptee" }` ou `{ "reponse": "refusee" }` |
+| `PATCH` | `/admin/accounts/:id/status` | Clé interne `X-Admin-Api-Key`, corps `{ "statut": "actif" }` ou `{ "statut": "suspendu" }` |
+
+Définir `ADMIN_API_KEY` dans l’environnement du backend et du serveur admin avec la même valeur. La route interne refuse tout appel si la clé n’est pas configurée. Une suspension révoque les sessions encore actives et les changements sont inscrits dans `journal_actions_admin`.
+
+Pour vérifier le parcours US22a sur une base de test contenant au moins un événement, exécuter `database/fixtures/us22a_test_invitation.sql`. Le jeton `jeton-test-123` est alors disponible pour lecture et réponse. Cette fixture ne doit pas être exécutée en production.
 
 ## 10. Intégration de l'intelligence artificielle
 

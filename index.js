@@ -3,7 +3,7 @@ const express = require("express");
 require("dotenv").config();
 
 const application = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
 
 // Lecture des données JSON
 application.use(express.json());
@@ -28,6 +28,12 @@ application.use("/events", require("./src/routes/event.routes"));
 
 // Branchement des routes de l'assistant IA
 application.use('/ai', require('./src/routes/ai.routes'));
+
+// Route technique réservée au serveur d’administration
+application.use("/admin", require("./src/routes/admin.routes")());
+
+// Invitations accessibles via un jeton de partage
+application.use("/invitations", require("./src/routes/invitation.routes")());
 
 // Démarrage du serveur
 application.listen(PORT, () => {

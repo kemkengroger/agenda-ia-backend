@@ -61,7 +61,7 @@ function obtenirContexteTemporel(dateReference, fuseauHoraire) {
     };
 }
 
-async function analyserDemandeIA({ texte, fuseauHoraire, dateReference, evenements }) {
+async function demanderJSONIA(messages) {
     if (!URL_API || !MODELE_IA || !CLE_API) {
         throw new Error("CONFIGURATION_IA_INCOMPLETE");
     }
@@ -72,6 +72,67 @@ async function analyserDemandeIA({ texte, fuseauHoraire, dateReference, evenemen
         url += "/chat/completions";
     }
 
+    let resultat;
+    try {
+        resultat = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${CLE_API}`
+            },
+            body: JSON.stringify({
+                model: MODELE_IA,
+                messages,
+                temperature: 0.2,
+                response_format: { type: "json_object" }
+            }),
+            signal: AbortSignal.timeout(60000)
+        });
+    } catch (erreur) {
+        if (erreur.name === "TimeoutError" || erreur.name === "AbortError") {
+            throw erreur;
+        }
+        console.error("Erreur de connexion au fournisseur IA :", erreur.message);
+        throw new Error("ERREUR_FOURNISSEUR_IA");
+    }
+
+    if (!resultat.ok) {
+        const detail = await resultat.text();
+        console.error("Erreur fournisseur IA :", resultat.status, detail.slice(0, 500));
+        throw new Error("ERREUR_FOURNISSEUR_IA");
+    }
+
+    let donnees;
+    try {
+        donnees = await resultat.json();
+    } catch {
+        throw new Error("REPONSE_IA_INVALIDE");
+    }
+    const contenu = donnees.choices?.[0]?.message?.content;
+
+    if (!contenu) {
+        throw new Error("REPONSE_IA_VIDE");
+    }
+
+    try {
+        return JSON.parse(contenu);
+    } catch {
+        const debut = contenu.indexOf("{");
+        const fin = contenu.lastIndexOf("}");
+
+        if (debut === -1 || fin === -1) {
+            throw new Error("REPONSE_IA_INVALIDE");
+        }
+
+        try {
+            return JSON.parse(contenu.slice(debut, fin + 1));
+        } catch {
+            throw new Error("REPONSE_IA_INVALIDE");
+        }
+    }
+}
+
+async function analyserDemandeIA({ texte, fuseauHoraire, dateReference, evenements }) {
     const instructions = `
 Tu es l'assistant intelligent d'une application de gestion d'agenda.
 
@@ -129,6 +190,11 @@ Règles :
 - Respecte le fuseau horaire indiqué par l'utilisateur.
 - Ne crée pas de proposition si la demande est ambiguë.
 - Les champs facultatifs lieu, description et recurrence peuvent être null.
+- conflits et alternatives issus de l'analyse sont provisoires : le backend les recalculera.
+- Détecte un conflit uniquement si debutExistant < finDemandee ET finExistant > debutDemandee.
+- Deux événements qui se suivent exactement ne sont pas en conflit.
+- Utilise uniquement les evenementsExistants fournis, et n'inclus pas evenementCibleId dans les conflits lors d'une modification.
+- Ne fabrique jamais de disponibilité ni d'alternative.
 - conflits et alternatives doivent être des tableaux.
 `;
 
@@ -149,54 +215,13 @@ const contexteTemporel = obtenirContexteTemporel(
         evenementsExistants: evenements
     };
 
-    const resultat = await fetch(url, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${CLE_API}`
-        },
-        body: JSON.stringify({
-            model: MODELE_IA,
-            messages: [
-                { role: "system", content: instructions },
-                {
-                    role: "user",
-                    content: JSON.stringify(contenuUtilisateur)
-                }
-            ],
-            temperature: 0.2,
-            response_format: { type: "json_object" }
-        }),
-        signal: AbortSignal.timeout(60000)
-    });
-
-    if (!resultat.ok) {
-        const detail = await resultat.text();
-        console.error("Erreur fournisseur IA :", resultat.status, detail.slice(0, 500));
-        throw new Error("ERREUR_FOURNISSEUR_IA");
-    }
-
-    const donnees = await resultat.json();
-    const contenu = donnees.choices?.[0]?.message?.content;
-
-    if (!contenu) {
-        throw new Error("REPONSE_IA_VIDE");
-    }
-
-    let analyse;
-
-    try {
-        analyse = JSON.parse(contenu);
-    } catch {
-        const debut = contenu.indexOf("{");
-        const fin = contenu.lastIndexOf("}");
-
-        if (debut === -1 || fin === -1) {
-            throw new Error("REPONSE_IA_INVALIDE");
+    const analyse = await demanderJSONIA([
+        { role: "system", content: instructions },
+        {
+            role: "user",
+            content: JSON.stringify(contenuUtilisateur)
         }
-
-        analyse = JSON.parse(contenu.slice(debut, fin + 1));
-    }
+    ]);
 
     if (
         !["traite", "precision_requise"].includes(analyse.statut) ||
@@ -236,4 +261,43 @@ const contexteTemporel = obtenirContexteTemporel(
     return analyse;
 }
 
-module.exports = { analyserDemandeIA };
+async function formulerConflitIA({
+    evenement,
+    conflits,
+    alternatives,
+    fuseauHoraire,
+    evenementsExistants,
+    messageControle
+}) {
+    const instructions = `
+Tu rédiges en français un message court et clair pour expliquer un conflit d'agenda.
+Les conflits et alternatives fournis par le backend sont la seule source de vérité.
+Le message de référence fourni est factuellement exact : reformule-le sans retirer ni modifier ses informations.
+Explique quels événements occupent le créneau demandé. Si une alternative est fournie, propose uniquement la première et demande confirmation.
+Si aucune alternative n'est fournie, indique clairement qu'aucun créneau libre n'a été trouvé dans la période examinée.
+N'invente aucun titre, horaire, disponibilité, durée ou événement.
+Retourne uniquement un objet JSON valide de la forme {"message":"..."}.
+`;
+    const resultat = await demanderJSONIA([
+        { role: "system", content: instructions },
+        {
+            role: "user",
+            content: JSON.stringify({
+                fuseauHoraire,
+                evenementDemande: evenement,
+                evenementsPertinentsDansLaJournee: evenementsExistants,
+                evenementsEnConflit: conflits,
+                alternativesLibresVerifiees: alternatives,
+                messageDeReference: messageControle
+            })
+        }
+    ]);
+
+    if (typeof resultat.message !== "string" || !resultat.message.trim()) {
+        throw new Error("FORMAT_REPONSE_IA_INVALIDE");
+    }
+
+    return resultat.message.trim();
+}
+
+module.exports = { analyserDemandeIA, formulerConflitIA };

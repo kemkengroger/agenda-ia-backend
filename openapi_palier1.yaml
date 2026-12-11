@@ -309,6 +309,8 @@ paths:
         - Mode aperçu : aucune modification de l'agenda, toutes les propositions ont le statut en_attente.
         - Mode automatique : un ajout sans conflit est appliqué tout de suite (statut appliquee).
           Les modifications, les suppressions et les ajouts en conflit restent en_attente.
+        - Les conflits et créneaux alternatifs sont vérifiés par le backend sur les événements de l'utilisateur.
+          Les alternatives restent limitées à la journée locale demandée et conservent la durée.
         - Si la demande est ambiguë, la réponse a le statut precision_requise et une question.
       requestBody:
         required: true
@@ -684,9 +686,10 @@ components:
             $ref: '#/components/schemas/Evenement'
         alternatives:
           type: array
-          description: Palier 3. Créneaux libres proposés par le moteur d'IA
+          description: Créneaux libres vérifiés par le backend dans la journée locale demandée
           items:
             type: object
+            required: [dateDebut, dateFin]
             properties:
               dateDebut:
                 type: string
@@ -694,10 +697,16 @@ components:
               dateFin:
                 type: string
                 format: date-time
+        conflitDetecte:
+          type: boolean
+          description: Vrai si le backend a trouvé un chevauchement avec un événement existant
+        validationRequise:
+          type: boolean
+          description: Vrai si l'utilisateur doit encore valider ou corriger la proposition
         messageIA:
           type: string
           nullable: true
-          description: Phrase du moteur d'IA à afficher, par exemple pour expliquer un conflit
+          description: Message en français expliquant la proposition ou le conflit
     PropositionAppliquee:
       type: object
       required: [proposition]

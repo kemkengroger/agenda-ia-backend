@@ -87,6 +87,12 @@ Route :
 
 Cette route permet de vérifier que le backend fonctionne.
 
+Exécuter les tests automatisés :
+
+```bash
+npm test
+```
+
 ## 8. Principales routes de l'API
 
 | Préfixe | Fonctionnalité |

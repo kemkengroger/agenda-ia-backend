@@ -1,8 +1,19 @@
 ﻿const express = require("express");
 const pool = require("../config/database");
 const verifierAuthentification = require("../middlewares/auth.middleware");
-const { analyserDemandeIA } = require("../services/ai.service");
-const { rechercherConflits } = require("../services/event.service");
+const {
+    analyserDemandeIA,
+    formulerConflitIA
+} = require("../services/ai.service");
+const {
+    rechercherConflits,
+    rechercherEvenementsDansPeriode
+} = require("../services/event.service");
+const {
+    obtenirJourLocal,
+    calculerCreneauxAlternatifs,
+    formulerMessageConflit
+} = require("../services/availability.service");
 
 const routeur = express.Router();
 
@@ -33,6 +44,10 @@ function formaterEvenement(evenement) {
 }
 
 function formaterProposition(p) {
+    const conflits = typeof p.conflits === "string"
+        ? JSON.parse(p.conflits)
+        : p.conflits || [];
+
     return {
         id: p.id,
         action: p.action,
@@ -51,8 +66,12 @@ function formaterProposition(p) {
         } : null,
         evenementCibleId: p.evenement_cible_id,
         messageIA: p.message_ia,
-        conflits: p.conflits || [],
-        alternatives: p.alternatives || []
+        conflits,
+        alternatives: typeof p.alternatives === "string"
+            ? JSON.parse(p.alternatives)
+            : p.alternatives || [],
+        conflitDetecte: conflits.length > 0,
+        validationRequise: p.statut === "en_attente"
     };
 }
 
@@ -229,6 +248,7 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
                 }
 
                 let conflits = [];
+                let alternatives = [];
                 if ((p.action === "ajout" || p.action === "modification") && evenement) {
                     conflits = await rechercherConflits(pool, {
                         utilisateurId: requete.utilisateur.id,
@@ -237,6 +257,44 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
                         evenementId: p.action === "modification" ? cibleId : null,
                         connexion
                     });
+
+                    if (conflits.length) {
+                        const jour = obtenirJourLocal(
+                            evenement.dateDebut,
+                            fuseauHoraire
+                        );
+                        const evenementsJour = await rechercherEvenementsDansPeriode(
+                            pool,
+                            {
+                                utilisateurId: requete.utilisateur.id,
+                                debutUTC: convertirDateUTC(jour.debutUTC.toISO()),
+                                finUTC: convertirDateUTC(jour.finUTC.toISO()),
+                                evenementId: p.action === "modification" ? cibleId : null,
+                                connexion
+                            }
+                        );
+
+                        alternatives = calculerCreneauxAlternatifs({
+                            debutUTC: evenement.dateDebut,
+                            finUTC: evenement.dateFin,
+                            fuseauHoraire,
+                            evenements: evenementsJour
+                        });
+                        const messageControle = formulerMessageConflit({
+                            evenement,
+                            conflits,
+                            alternatives,
+                            fuseauHoraire
+                        });
+                        p.messageIA = await formulerConflitIA({
+                            evenement,
+                            conflits,
+                            alternatives,
+                            fuseauHoraire,
+                            evenementsExistants: evenementsJour,
+                            messageControle
+                        });
+                    }
                 }
 
                 const modeAutomatique = utilisateurs[0].mode_validation === "automatique";
@@ -285,8 +343,8 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
                         evenement?.recurrence ?? null,
                         cibleId,
                         p.messageIA || null,
-                        JSON.stringify(p.conflits || []),
-                        JSON.stringify(p.alternatives || [])
+                        JSON.stringify(conflits),
+                        JSON.stringify(alternatives)
                     ]
                 );
 
@@ -297,8 +355,10 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
                     evenement: evenementApplique || evenement,
                     evenementCibleId: cibleId,
                     messageIA: p.messageIA || null,
-                    conflits: [...conflits, ...(p.conflits || [])],
-                    alternatives: p.alternatives || []
+                    conflits,
+                    alternatives,
+                    conflitDetecte: conflits.length > 0,
+                    validationRequise: statut === "en_attente"
                 });
             }
 
@@ -329,6 +389,9 @@ routeur.post("/requests", verifierAuthentification, async (requete, reponse) => 
         }
 
         if (erreur.message === "ERREUR_FOURNISSEUR_IA" ||
+            erreur.message === "REPONSE_IA_VIDE" ||
+            erreur.message === "REPONSE_IA_INVALIDE" ||
+            erreur.message === "FORMAT_REPONSE_IA_INVALIDE" ||
             erreur.name === "TimeoutError" ||
             erreur.name === "AbortError") {
             return reponse.status(502).json({
